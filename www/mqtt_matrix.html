@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>8X8 LED Matrix Remote Control</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 520px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .header {
+            text-align: center;
+            padding: 20px 0;
+        }
+        .header h1 {
+            font-size: 1.4em;
+            color: #ffd700;
+        }
+        .header p {
+            color: #666;
+            margin-top: 8px;
+            font-size: 0.85em;
+        }
+
+        /* Status Bar */
+        .status-bar {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 12px;
+            padding: 14px;
+            background: #16213e;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.9em;
+        }
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #ff4444;
+            flex-shrink: 0;
+        }
+        .status-dot.online {
+            background: #00c853;
+            box-shadow: 0 0 8px rgba(0, 200, 83, 0.6);
+        }
+
+        /* Matrix Grid */
+        .matrix-container {
+            display: flex;
+            justify-content: center;
+            margin: 20px 0;
+        }
+        .matrix {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            gap: 4px;
+            background: #0a0a1a;
+            padding: 10px;
+            border-radius: 12px;
+            box-shadow: 0 0 30px rgba(255, 215, 0, 0.1);
+        }
+        .led {
+            width: 46px;
+            height: 46px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.15s;
+            border: 1px solid #333;
+        }
+        .led-off {
+            background: #1a1a2e;
+        }
+        .led-on {
+            background: #ffd700;
+            box-shadow: 0 0 12px #ffd700, 0 0 24px rgba(255, 215, 0, 0.4);
+            border-color: #ffed4a;
+        }
+        .led:hover {
+            transform: scale(1.08);
+            border-color: #666;
+        }
+        .led:active {
+            transform: scale(0.95);
+        }
+
+        /* Buttons */
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        .btn {
+            flex: 1;
+            padding: 12px;
+            border: none;
+            border-radius: 10px;
+            font-size: 0.95em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn:active { transform: scale(0.97); }
+        .btn:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .btn-on { background: #00c853; color: #fff; }
+        .btn-off { background: #ff4444; color: #fff; }
+        .btn-refresh { background: #2196f3; color: #fff; }
+
+        /* Pattern Section */
+        .pattern-section {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 16px;
+            margin-bottom: 16px;
+        }
+        .pattern-section h3 {
+            font-size: 0.9em;
+            color: #888;
+            margin-bottom: 12px;
+        }
+        .pattern-grid {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .btn-pattern {
+            padding: 10px 16px;
+            background: #0f3460;
+            color: #eee;
+            border: 1px solid #1a4a80;
+            border-radius: 8px;
+            font-size: 0.85em;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn-pattern:hover {
+            background: #1a4a80;
+            border-color: #ffd700;
+        }
+        .btn-pattern:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
+
+        /* Log */
+        .log-section {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 16px;
+        }
+        .log-section h3 {
+            margin-bottom: 10px;
+            font-size: 0.9em;
+            color: #666;
+        }
+        .log-list {
+            max-height: 180px;
+            overflow-y: auto;
+            font-family: 'Courier New', Consolas, monospace;
+            font-size: 0.75em;
+            line-height: 1.7;
+        }
+        .log-list div {
+            padding: 2px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.04);
+        }
+        .log-time { color: #555; margin-right: 8px; }
+        .log-list::-webkit-scrollbar { width: 4px; }
+        .log-list::-webkit-scrollbar-thumb { background: #333; border-radius: 2px; }
+
+        @media (max-width: 480px) {
+            .led { width: 36px; height: 36px; }
+            .container { padding: 12px; }
+            .header h1 { font-size: 1.2em; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>8X8 LED Matrix Remote Control</h1>
+            <p>MQTT over WebSocket</p>
+        </div>
+
+        <div class="status-bar">
+            <div class="status-item">
+                <span class="status-dot" id="deviceDot"></span>
+                <span id="deviceText">Device: Offline</span>
+            </div>
+            <div class="status-item">
+                <span class="status-dot" id="mqttDot"></span>
+                <span id="mqttText">MQTT: Disconnected</span>
+            </div>
+        </div>
+
+        <div class="matrix-container">
+            <div class="matrix" id="ledMatrix"></div>
+        </div>
+
+        <div class="controls">
+            <button class="btn btn-on" id="btnFill" onclick="fillAll()" disabled>Fill All</button>
+            <button class="btn btn-off" id="btnClear" onclick="clearAll()" disabled>Clear</button>
+            <button class="btn btn-refresh" id="btnRefresh" onclick="requestStatus()" disabled>Refresh</button>
+        </div>
+
+        <div class="pattern-section">
+            <h3>Preset Patterns</h3>
+            <div class="pattern-grid">
+                <button class="btn-pattern" onclick="setPattern(0)" disabled>Heart</button>
+                <button class="btn-pattern" onclick="setPattern(1)" disabled>Smile</button>
+                <button class="btn-pattern" onclick="setPattern(2)" disabled>Arrow</button>
+                <button class="btn-pattern" onclick="setPattern(3)" disabled>Cross</button>
+                <button class="btn-pattern" onclick="setPattern(4)" disabled>Full</button>
+            </div>
+        </div>
+
+        <div class="log-section">
+            <h3>Event Log</h3>
+            <div class="log-list" id="logList"></div>
+        </div>
+    </div>
+
+    <script>
+        function logVisit() {
+            fetch('log.php').then(function(response) {
+                return response.json();
+            }).catch(function() {});
+        }
+
+        // ===== MQTT Config =====
+        var TOPIC_CMD = 'stm32/matrix/cmd';
+        var TOPIC_STATUS = 'stm32/matrix/status';
+        var TOPIC_DEVICE = 'stm32/matrix/device';
+
+        var client = null;
+        var deviceOnline = false;
+        var matrixState = [];
+        var lastClickTime = 0;
+        var clickDelay = 200;
+
+        // Init 8x8 state
+        for (var i = 0; i < 8; i++) {
+            matrixState[i] = [0, 0, 0, 0, 0, 0, 0, 0];
+        }
+
+        // ===== Log =====
+        function addLog(msg) {
+            var el = document.getElementById('logList');
+            var t = new Date().toLocaleTimeString();
+            var div = document.createElement('div');
+            div.innerHTML = '<span class="log-time">' + t + '</span>' + msg;
+            el.insertBefore(div, el.firstChild);
+            while (el.children.length > 50) el.removeChild(el.lastChild);
+        }
+
+        // ===== Init Matrix UI =====
+        function initMatrix() {
+            var grid = document.getElementById('ledMatrix');
+            grid.innerHTML = '';
+            for (var row = 0; row < 8; row++) {
+                for (var col = 0; col < 8; col++) {
+                    var led = document.createElement('div');
+                    led.className = 'led led-off';
+                    led.id = 'cell-' + row + '-' + col;
+                    led.setAttribute('data-row', row);
+                    led.setAttribute('data-col', col);
+                    led.onclick = (function(r, c) {
+                        return function() { toggleLED(r, c); };
+                    })(row, col);
+                    grid.appendChild(led);
+                }
+            }
+        }
+
+        // ===== UI Update =====
+        function setDeviceStatus(online) {
+            deviceOnline = online;
+            document.getElementById('deviceDot').className = 'status-dot' + (online ? ' online' : '');
+            document.getElementById('deviceText').textContent = 'Device: ' + (online ? 'Online' : 'Offline');
+
+            // Enable/disable all controls
+            document.getElementById('btnFill').disabled = !online;
+            document.getElementById('btnClear').disabled = !online;
+            document.getElementById('btnRefresh').disabled = !online;
+            var patterns = document.querySelectorAll('.btn-pattern');
+            for (var i = 0; i < patterns.length; i++) {
+                patterns[i].disabled = !online;
+            }
+        }
+
+        function updateLEDDisplay(row, col, state) {
+            var led = document.getElementById('cell-' + row + '-' + col);
+            if (led) {
+                led.className = state ? 'led led-on' : 'led led-off';
+            }
+        }
+
+        function updateFullDisplay() {
+            for (var row = 0; row < 8; row++) {
+                for (var col = 0; col < 8; col++) {
+                    updateLEDDisplay(row, col, matrixState[row][col]);
+                }
+            }
+        }
+
+        // ===== Matrix Control =====
+        var syncTimer = null;
+        var pendingCells = {};  // 记录等待确认的格子
+
+        function toggleLED(row, col) {
+            if (!deviceOnline) return;
+            var now = Date.now();
+            if (now - lastClickTime < clickDelay) return;
+            lastClickTime = now;
+
+            var newState = matrixState[row][col] ? 0 : 1;
+            var cmd = 'SET:' + row + ':' + col + ':' + newState;
+            client.publish(TOPIC_CMD, cmd);
+            addLog('Send: ' + cmd);
+
+            // 标记为等待确认（闪烁效果）
+            var led = document.getElementById('cell-' + row + '-' + col);
+            if (led) led.style.opacity = '0.5';
+            pendingCells[row + '-' + col] = true;
+
+            // 500ms后如果还没收到确认，自动同步
+            setTimeout(function() {
+                if (pendingCells[row + '-' + col]) {
+                    delete pendingCells[row + '-' + col];
+                    requestStatus();
+                }
+            }, 800);
+        }
+
+        function fillAll() {
+            if (!deviceOnline) return;
+            client.publish(TOPIC_CMD, 'FILL');
+            addLog('Send: FILL');
+            // 等设备确认后再同步
+            setTimeout(function() { requestStatus(); }, 500);
+        }
+
+        function clearAll() {
+            if (!deviceOnline) return;
+            client.publish(TOPIC_CMD, 'CLEAR');
+            addLog('Send: CLEAR');
+            setTimeout(function() { requestStatus(); }, 500);
+        }
+
+        function setPattern(id) {
+            if (!deviceOnline) return;
+            var cmd = 'PATTERN:' + id;
+            client.publish(TOPIC_CMD, cmd);
+            addLog('Send: ' + cmd);
+            setTimeout(function() { requestStatus(); }, 500);
+        }
+
+        function requestStatus() {
+            if (!deviceOnline) return;
+            client.publish(TOPIC_CMD, 'GET');
+        }
+
+        // 定时同步：每3秒从设备获取真实状态
+        function startSync() {
+            if (syncTimer) clearInterval(syncTimer);
+            syncTimer = setInterval(function() {
+                if (deviceOnline) requestStatus();
+            }, 3000);
+        }
+
+        function stopSync() {
+            if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+        }
+
+        // ===== Parse Device Response =====
+        function handleStatus(msg) {
+            // MATRIX:row0,row1,...,row7 (each row is 0-255)
+            if (msg.indexOf('MATRIX:') === 0) {
+                var data = msg.substring(7).split(',');
+                if (data.length === 8) {
+                    for (var row = 0; row < 8; row++) {
+                        var val = parseInt(data[row]);
+                        for (var col = 0; col < 8; col++) {
+                            matrixState[row][col] = (val & (0x80 >> col)) ? 1 : 0;
+                        }
+                    }
+                    // 清除所有pending状态
+                    pendingCells = {};
+                    updateFullDisplay();
+                    // 恢复所有opacity
+                    var leds = document.querySelectorAll('.led');
+                    for (var i = 0; i < leds.length; i++) leds[i].style.opacity = '1';
+                    addLog('Synced with device');
+                }
+            }
+            // OK:SET:row:col:state - 单点确认
+            else if (msg.indexOf('OK:SET:') === 0) {
+                var parts = msg.split(':');
+                if (parts.length >= 5) {
+                    var row = parseInt(parts[2]);
+                    var col = parseInt(parts[3]);
+                    var state = parseInt(parts[4]);
+                    matrixState[row][col] = state;
+                    updateLEDDisplay(row, col, state);
+                    // 清除pending并恢复opacity
+                    delete pendingCells[row + '-' + col];
+                    var led = document.getElementById('cell-' + row + '-' + col);
+                    if (led) led.style.opacity = '1';
+                    addLog('Confirmed: (' + row + ',' + col + ')=' + (state?'ON':'OFF'));
+                }
+            }
+            // OK:CLEAR / OK:FILL
+            else if (msg === 'OK:CLEAR' || msg === 'OK:FILL') {
+                setTimeout(function() { requestStatus(); }, 200);
+            }
+            // OK:PATTERN:id
+            else if (msg.indexOf('OK:PATTERN:') === 0) {
+                setTimeout(function() { requestStatus(); }, 200);
+            }
+        }
+
+        // ===== MQTT Connection =====
+        function connect() {
+            document.getElementById('mqttText').textContent = 'MQTT: Connecting...';
+
+            fetch('api/mqtt_config.php').then(function(r) { return r.json(); }).then(function(cfg) {
+                client = mqtt.connect(cfg.url, {
+                    clientId: 'matrix_' + Math.random().toString(16).substr(2, 8),
+                    username: cfg.username,
+                    password: cfg.password,
+                    clean: true,
+                    reconnectPeriod: 3000
+                });
+
+                client.on('connect', function() {
+                    document.getElementById('mqttDot').className = 'status-dot online';
+                    document.getElementById('mqttText').textContent = 'MQTT: Connected';
+                    addLog('MQTT connected');
+                    client.subscribe([TOPIC_STATUS, TOPIC_DEVICE]);
+                });
+
+            client.on('message', function(topic, payload) {
+                var msg = payload.toString().trim();
+                if (topic === TOPIC_DEVICE) {
+                    var online = (msg === 'ONLINE');
+                    setDeviceStatus(online);
+                    addLog('Device ' + (online ? 'ONLINE' : 'OFFLINE'));
+                    if (online) {
+                        client.publish(TOPIC_CMD, 'GET');
+                        startSync();
+                    } else {
+                        stopSync();
+                    }
+                } else if (topic === TOPIC_STATUS) {
+                    handleStatus(msg);
+                }
+            });
+
+            client.on('close', function() {
+                document.getElementById('mqttDot').className = 'status-dot';
+                document.getElementById('mqttText').textContent = 'MQTT: Disconnected';
+                setDeviceStatus(false);
+            });
+
+                client.on('error', function(err) {
+                    addLog('MQTT error: ' + err.message);
+                });
+            }).catch(function(err) {
+                document.getElementById('mqttText').textContent = 'MQTT: Config failed';
+                console.error('MQTT config fetch failed:', err);
+            });
+        }
+
+        // ===== Init =====
+        logVisit();
+        initMatrix();
+        connect();
+    </script>
+</body>
+</html>

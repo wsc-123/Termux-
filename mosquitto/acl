@@ -1,0 +1,14 @@
+# web user: restricted to web page topics only
+user web
+topic read stm32/matrix/status
+topic read stm32/matrix/device
+topic read stm32/led/status
+topic read stm32/device/status
+topic write stm32/matrix/cmd
+topic write stm32/led/cmd
+
+# iot user: full access for hardware bridge
+user iot
+topic readwrite #
+
+# bridge_matrix.py and bridge_led.py connect as iot

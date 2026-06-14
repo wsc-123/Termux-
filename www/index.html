@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>彼岸尚有荣光在</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: #0a0a1a;
+            font-family: "Microsoft YaHei", "SimHei", Arial, sans-serif;
+            overflow-x: hidden;
+        }
+
+        /* 粒子画布层 */
+        #particleCanvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+            pointer-events: auto;
+        }
+
+        .container {
+            position: relative;
+            z-index: 1;
+            text-align: center;
+            padding: 40px;
+            max-width: 800px;
+            margin: 20px;
+            pointer-events: none;
+        }
+        .container > * {
+            pointer-events: auto;
+        }
+
+        h1 {
+            font-size: 2.5em;
+            color: #e8e0d0;
+            margin-bottom: 30px;
+            font-weight: bold;
+            text-shadow: 0 0 40px rgba(200,170,130,0.3);
+        }
+
+        p {
+            font-size: 1.3em;
+            line-height: 1.8;
+            color: #b0a899;
+            margin: 0;
+        }
+
+        .datetime {
+            font-size: 1.5em;
+            color: #c8baa0;
+            margin-top: 40px;
+            font-weight: 500;
+        }
+
+        .guestbook-link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-top: 28px;
+            padding: 12px 20px;
+            border-radius: 999px;
+            border: 1px solid rgba(200,170,130,0.3);
+            background: rgba(250,245,238,0.08);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            color: #c8baa0;
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.25s;
+            box-shadow: 0 8px 20px rgba(120, 90, 55, 0.08);
+        }
+
+        .guestbook-link:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 24px rgba(120, 90, 55, 0.2);
+            border-color: rgba(200,170,130,0.6);
+            background: rgba(250,245,238,0.15);
+        }
+
+        /* 右下角导航（折叠 FAB） */
+        .iot-nav {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            display: flex;
+            flex-direction: column;
+            align-items: stretch;
+            z-index: 1000;
+        }
+        .iot-nav a,
+        .iot-toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 18px;
+            background: #fff;
+            border: 1px solid #e0e0e0;
+            border-radius: 12px;
+            text-decoration: none;
+            color: #333;
+            font-size: 14px;
+            font-weight: 500;
+            font-family: inherit;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+            transition: all 0.25s;
+            cursor: pointer;
+        }
+        .iot-nav a:hover,
+        .iot-toggle:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0,0,0,0.12);
+        }
+        .iot-nav .nav-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ccc;
+            flex-shrink: 0;
+        }
+        .iot-nav .nav-dot.online {
+            background: #4caf50;
+            box-shadow: 0 0 6px rgba(76,175,80,0.6);
+        }
+        .iot-nav .nav-icon {
+            font-size: 18px;
+            flex-shrink: 0;
+        }
+        .iot-nav .nav-arrow {
+            color: #ccc;
+            margin-left: auto;
+            font-size: 14px;
+            transition: 0.2s;
+        }
+        .iot-nav a:hover .nav-arrow {
+            color: #666;
+            transform: translateX(3px);
+        }
+
+        .nav-led:hover { border-color: #e94560; }
+        .nav-matrix:hover { border-color: #ffa726; }
+
+        /* 折叠子菜单 */
+        .iot-subnav {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 0;
+            max-height: 0;
+            opacity: 0;
+            overflow: hidden;
+            transform: translateY(8px);
+            transition: max-height 0.3s ease, opacity 0.2s ease, transform 0.25s ease, margin-bottom 0.25s ease;
+            pointer-events: none;
+        }
+        .iot-nav.open .iot-subnav {
+            max-height: 240px;
+            opacity: 1;
+            margin-bottom: 10px;
+            transform: translateY(0);
+            pointer-events: auto;
+        }
+        .iot-nav.open .iot-toggle .nav-arrow {
+            transform: rotate(180deg);
+            color: #666;
+        }
+
+        @media (max-width: 768px) {
+            h1 { font-size: 1.8em; }
+            p { font-size: 1.1em; }
+            .datetime { font-size: 1.2em; }
+            .iot-nav { bottom: 16px; right: 16px; }
+            .iot-nav a,
+            .iot-toggle { padding: 10px 14px; font-size: 13px; }
+        }
+    </style>
+</head>
+<body>
+    <!-- 粒子画布 -->
+    <canvas id="particleCanvas"></canvas>
+
+    <div class="container">
+        <h1>彼岸尚有荣光在</h1>
+        <p>年轻的人们不要害怕和在意时光与岁月的长短，无论眼前的生活有多苟且，别忘了努力行进的前方必定会有美好生活的曙光在等着我们。</p>
+        <div class="datetime" id="datetime"></div>
+        <a href="guestbook.php" class="guestbook-link">去留言板写句话</a>
+    </div>
+
+    <!-- 右下角导航 -->
+    <div class="iot-nav" id="iotNav">
+        <div class="iot-subnav">
+            <a href="mqtt_led.html" class="nav-led">
+                <span class="nav-icon">💡</span>
+                <span>LED Control</span>
+                <span class="nav-dot" id="ledDot"></span>
+                <span class="nav-arrow">→</span>
+            </a>
+            <a href="mqtt_matrix.html" class="nav-matrix">
+                <span class="nav-icon">⬛</span>
+                <span>8X8 Matrix</span>
+                <span class="nav-dot" id="matrixDot"></span>
+                <span class="nav-arrow">→</span>
+            </a>
+        </div>
+        <button type="button" class="iot-toggle" id="iotToggle" aria-expanded="false">
+            <span class="nav-icon">🎛️</span>
+            <span>IoT 设备</span>
+            <span class="nav-dot" id="allDot"></span>
+            <span class="nav-arrow">▾</span>
+        </button>
+    </div>
+
+    <script>
+        function logVisit() {
+            fetch('log.php').then(function(r){return r.json()}).catch(function(){});
+        }
+        async function loadContent() {
+            try {
+                var r = await fetch('config.txt');
+                var t = await r.text();
+                var lines = t.split('\n').filter(function(l){return l.trim()!=='';});
+                if(lines.length>=1) document.querySelector('h1').textContent=lines[0].trim();
+                if(lines.length>=2) document.querySelector('p').textContent=lines.slice(1).join('').trim();
+            } catch(e){}
+        }
+        function updateDateTime() {
+            var n=new Date();
+            var s=n.getFullYear()+'年'+String(n.getMonth()+1).padStart(2,'0')+'月'+String(n.getDate()).padStart(2,'0')+'日 '+String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0')+':'+String(n.getSeconds()).padStart(2,'0');
+            document.getElementById('datetime').textContent=s;
+        }
+        logVisit(); loadContent(); updateDateTime(); setInterval(updateDateTime,1000);
+
+        // ===== 折叠展开交互 =====
+        var iotNav = document.getElementById('iotNav');
+        var iotToggle = document.getElementById('iotToggle');
+        iotToggle.addEventListener('click', function(e) {
+            e.stopPropagation();
+            var opened = iotNav.classList.toggle('open');
+            iotToggle.setAttribute('aria-expanded', opened ? 'true' : 'false');
+        });
+        document.addEventListener('click', function(e) {
+            if (!iotNav.contains(e.target)) {
+                iotNav.classList.remove('open');
+                iotToggle.setAttribute('aria-expanded', 'false');
+            }
+        });
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                iotNav.classList.remove('open');
+                iotToggle.setAttribute('aria-expanded', 'false');
+            }
+        });
+
+        // ===== MQTT 设备状态检测 =====
+        var ledOnline = false, matrixOnline = false;
+        function setDot(id, online) {
+            document.getElementById(id).className = 'nav-dot' + (online ? ' online' : '');
+        }
+        function refreshAllDot() {
+            setDot('allDot', ledOnline || matrixOnline);
+        }
+
+        fetch('api/mqtt_config.php', { cache: 'no-store' }).then(function(r) {
+            if (!r.ok) throw new Error('mqtt config unavailable');
+            return r.json();
+        }).then(function(cfg) {
+            var mc = mqtt.connect(cfg.url, {
+                clientId: 'home_' + Math.random().toString(16).substr(2, 6),
+                username: cfg.username,
+                password: cfg.password,
+                clean: true,
+                reconnectPeriod: 5000
+            });
+
+            mc.on('connect', function() {
+                mc.subscribe(['stm32/device/status', 'stm32/matrix/device']);
+            });
+
+            mc.on('message', function(topic, payload) {
+                var online = (payload.toString().trim() === 'ONLINE');
+                if (topic === 'stm32/device/status') {
+                    ledOnline = online;
+                    setDot('ledDot', online);
+                } else if (topic === 'stm32/matrix/device') {
+                    matrixOnline = online;
+                    setDot('matrixDot', online);
+                }
+                refreshAllDot();
+            });
+        }).catch(function() {
+            refreshAllDot();
+        });
+    </script>
+</body>
+</html>

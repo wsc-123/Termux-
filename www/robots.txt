@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Allow: /guestbook.php
+Disallow: /admin.php
+Disallow: /admin_messages.php
+Disallow: /api/
+Disallow: /wechat/
+Disallow: /uploads/
+Disallow: /health.php

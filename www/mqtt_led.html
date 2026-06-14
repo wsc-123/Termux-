@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STM32 LED Remote Control</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1a1a2e;
+            color: #eee;
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 480px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .header {
+            text-align: center;
+            padding: 20px 0;
+        }
+        .header h1 {
+            font-size: 1.5em;
+            color: #e94560;
+        }
+        .header p {
+            color: #666;
+            margin-top: 8px;
+            font-size: 0.85em;
+        }
+
+        /* Status Bar */
+        .status-bar {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 12px;
+            padding: 14px;
+            background: #16213e;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.9em;
+        }
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #ff4444;
+            flex-shrink: 0;
+        }
+        .status-dot.online {
+            background: #00c853;
+            box-shadow: 0 0 8px rgba(0, 200, 83, 0.6);
+        }
+
+        /* LED Cards */
+        .led-card {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 20px 24px;
+            margin-bottom: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .led-info h3 {
+            font-size: 1.1em;
+            margin-bottom: 4px;
+        }
+        .led-state {
+            font-size: 0.85em;
+            color: #666;
+        }
+        .led-state.on {
+            color: #00c853;
+        }
+
+        /* Toggle Switch */
+        .switch {
+            position: relative;
+            width: 56px;
+            height: 30px;
+            flex-shrink: 0;
+        }
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .slider {
+            position: absolute;
+            inset: 0;
+            background: #444;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: 0.3s;
+        }
+        .slider:before {
+            content: '';
+            position: absolute;
+            height: 24px;
+            width: 24px;
+            left: 3px;
+            bottom: 3px;
+            background: white;
+            border-radius: 50%;
+            transition: 0.3s;
+        }
+        .switch input:checked + .slider {
+            background: #e94560;
+        }
+        .switch input:checked + .slider:before {
+            transform: translateX(26px);
+        }
+        .switch input:disabled + .slider {
+            opacity: 0.35;
+            cursor: not-allowed;
+        }
+
+        /* Buttons */
+        .btn-group {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .btn {
+            flex: 1;
+            padding: 14px;
+            border: none;
+            border-radius: 12px;
+            font-size: 1em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .btn:active { transform: scale(0.97); }
+        .btn:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .btn-on {
+            background: #00c853;
+            color: #fff;
+        }
+        .btn-off {
+            background: #ff4444;
+            color: #fff;
+        }
+
+        /* Log */
+        .log-section {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 16px;
+        }
+        .log-section h3 {
+            margin-bottom: 10px;
+            font-size: 0.9em;
+            color: #666;
+        }
+        .log-list {
+            max-height: 220px;
+            overflow-y: auto;
+            font-family: 'Courier New', Consolas, monospace;
+            font-size: 0.78em;
+            line-height: 1.7;
+        }
+        .log-list div {
+            padding: 2px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.04);
+        }
+        .log-time {
+            color: #555;
+            margin-right: 8px;
+        }
+        .log-list::-webkit-scrollbar { width: 4px; }
+        .log-list::-webkit-scrollbar-thumb { background: #333; border-radius: 2px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>STM32 LED Remote Control</h1>
+            <p>MQTT over WebSocket</p>
+        </div>
+
+        <div class="status-bar">
+            <div class="status-item">
+                <span class="status-dot" id="deviceDot"></span>
+                <span id="deviceText">Device: Offline</span>
+            </div>
+            <div class="status-item">
+                <span class="status-dot" id="mqttDot"></span>
+                <span id="mqttText">MQTT: Disconnected</span>
+            </div>
+        </div>
+
+        <div class="led-card">
+            <div class="led-info">
+                <h3>LED 1</h3>
+                <div class="led-state" id="led1State">--</div>
+            </div>
+            <label class="switch">
+                <input type="checkbox" id="led1Toggle" onchange="toggleLED(1, this.checked)" disabled>
+                <span class="slider"></span>
+            </label>
+        </div>
+
+        <div class="led-card">
+            <div class="led-info">
+                <h3>LED 2</h3>
+                <div class="led-state" id="led2State">--</div>
+            </div>
+            <label class="switch">
+                <input type="checkbox" id="led2Toggle" onchange="toggleLED(2, this.checked)" disabled>
+                <span class="slider"></span>
+            </label>
+        </div>
+
+        <div class="btn-group">
+            <button class="btn btn-on" id="btnAllOn" onclick="allLED(true)" disabled>All ON</button>
+            <button class="btn btn-off" id="btnAllOff" onclick="allLED(false)" disabled>All OFF</button>
+        </div>
+
+        <div class="log-section">
+            <h3>Event Log</h3>
+            <div class="log-list" id="logList"></div>
+        </div>
+    </div>
+
+    <script>
+        function logVisit() {
+            fetch('log.php').then(function(response) {
+                return response.json();
+            }).catch(function() {});
+        }
+
+        // ===== MQTT 配置 =====
+        const TOPIC_CMD    = 'stm32/led/cmd';
+        const TOPIC_STATUS = 'stm32/led/status';
+        const TOPIC_DEVICE = 'stm32/device/status';
+
+        let client = null;
+        let deviceOnline = false;
+
+        // ===== 日志 =====
+        function addLog(msg) {
+            const el = document.getElementById('logList');
+            const t = new Date().toLocaleTimeString();
+            const div = document.createElement('div');
+            div.innerHTML = '<span class="log-time">' + t + '</span>' + msg;
+            el.insertBefore(div, el.firstChild);
+            while (el.children.length > 50) el.removeChild(el.lastChild);
+        }
+
+        // ===== UI 更新 =====
+        function setDeviceStatus(online) {
+            deviceOnline = online;
+            document.getElementById('deviceDot').className = 'status-dot' + (online ? ' online' : '');
+            document.getElementById('deviceText').textContent = 'Device: ' + (online ? 'Online' : 'Offline');
+
+            var controls = ['led1Toggle', 'led2Toggle', 'btnAllOn', 'btnAllOff'];
+            for (var i = 0; i < controls.length; i++) {
+                document.getElementById(controls[i]).disabled = !online;
+            }
+        }
+
+        function setLEDState(led, on) {
+            var toggle = document.getElementById('led' + led + 'Toggle');
+            var state = document.getElementById('led' + led + 'State');
+            toggle.checked = on;
+            state.textContent = on ? 'ON' : 'OFF';
+            state.className = 'led-state' + (on ? ' on' : '');
+        }
+
+        // ===== LED 控制 =====
+        function toggleLED(led, on) {
+            var cmd = 'LED' + led + '_' + (on ? 'ON' : 'OFF');
+            client.publish(TOPIC_CMD, cmd);
+            addLog('Send: ' + cmd);
+        }
+
+        function allLED(on) {
+            toggleLED(1, on);
+            setTimeout(function() { toggleLED(2, on); }, 100);
+        }
+
+        // ===== 状态解析 =====
+        function handleStatus(msg) {
+            if (msg.indexOf('OK:LED') === 0) {
+                // OK:LED1:ON  or  OK:LED2:OFF
+                var parts = msg.split(':');
+                if (parts.length >= 3) {
+                    var led = parts[1] === 'LED1' ? 1 : 2;
+                    var on = parts[2] === 'ON';
+                    setLEDState(led, on);
+                    addLog(parts[1] + ' -> ' + parts[2]);
+                }
+            } else if (msg.indexOf('STATUS:') === 0) {
+                // STATUS:LED1:1,LED2:0
+                var m = msg.match(/LED1:(\d),LED2:(\d)/);
+                if (m) {
+                    setLEDState(1, m[1] === '1');
+                    setLEDState(2, m[2] === '1');
+                    addLog('Status: LED1=' + (m[1]==='1'?'ON':'OFF') + ', LED2=' + (m[2]==='1'?'ON':'OFF'));
+                }
+            }
+        }
+
+        // ===== MQTT 连接 =====
+        function connect() {
+            document.getElementById('mqttText').textContent = 'MQTT: Connecting...';
+
+            fetch('api/mqtt_config.php').then(function(r) { return r.json(); }).then(function(cfg) {
+                client = mqtt.connect(cfg.url, {
+                    clientId: 'web_' + Math.random().toString(16).substr(2, 8),
+                    username: cfg.username,
+                    password: cfg.password,
+                    clean: true,
+                    reconnectPeriod: 3000
+                });
+
+                client.on('connect', function() {
+                    document.getElementById('mqttDot').className = 'status-dot online';
+                    document.getElementById('mqttText').textContent = 'MQTT: Connected';
+                    addLog('MQTT connected');
+                    client.subscribe([TOPIC_STATUS, TOPIC_DEVICE]);
+                });
+
+                client.on('message', function(topic, payload) {
+                    var msg = payload.toString().trim();
+                    if (topic === TOPIC_DEVICE) {
+                        var online = (msg === 'ONLINE');
+                        setDeviceStatus(online);
+                        addLog('Device ' + (online ? 'ONLINE' : 'OFFLINE'));
+                        if (online) {
+                            // 设备上线时请求当前状态
+                            client.publish(TOPIC_CMD, 'STATUS');
+                        }
+                    } else if (topic === TOPIC_STATUS) {
+                        handleStatus(msg);
+                    }
+                });
+
+                client.on('close', function() {
+                    document.getElementById('mqttDot').className = 'status-dot';
+                    document.getElementById('mqttText').textContent = 'MQTT: Disconnected';
+                    setDeviceStatus(false);
+                });
+
+                client.on('error', function(err) {
+                    addLog('MQTT error: ' + err.message);
+                });
+            }).catch(function(err) {
+                document.getElementById('mqttText').textContent = 'MQTT: Config failed';
+                console.error('MQTT config fetch failed:', err);
+            });
+        }
+
+        logVisit();
+        connect();
+    </script>
+</body>
+</html>
